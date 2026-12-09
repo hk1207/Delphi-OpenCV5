@@ -1,13 +1,12 @@
-# OpenCV 5.0 Delphi Wrapper
+# OpenCV 5 Delphi Wrapper
 
-Delphi bindings for [OpenCV 5.0](https://opencv.org/) on **Windows Win64**: Pascal units (`source/`) + C++ DLL bridge (`wrapper/`).
+Delphi bindings for [OpenCV](https://opencv.org/) **5.0 and 5.1** on **Windows Win64**. Both versions use the same Pascal units (`source/`) and their own build of the C++ DLL bridge (`wrapper/`).
 
 **Documentation:** [docs/README.md](docs/README.md)
 
 ## Quick start
 
 ```powershell
-cd "OpenCV 5.0"
 .\download_models.ps1
 .\build_all.ps1
 cd bin
@@ -18,7 +17,7 @@ Expected result: **120+ passed** (after `download_models.ps1`). IDE components: 
 
 ## Requirements
 
-Windows 10/11 x64 · Delphi Win64 (tested with Studio 37) · OpenCV 5.0 · MSVC + CMake · DLLs in `bin/` or `PATH`.
+Windows 10/11 x64 · Delphi Win64 (tested with Studio 37) · OpenCV 5.0 or 5.1 Win64 SDK · MSVC + CMake. See [Building](docs/building.md) for side-by-side builds.
 
 ## Layout (brief)
 

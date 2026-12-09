@@ -17,6 +17,7 @@ uses
   OpenCV5.Calib3d in '..\..\source\OpenCV5.Calib3d.pas',
   OpenCV5.Features2d in '..\..\source\OpenCV5.Features2d.pas',
   OpenCV5.Dnn in '..\..\source\OpenCV5.Dnn.pas',
+  OpenCV5.System in '..\..\source\OpenCV5.System.pas',
   OpenCV5.Video in '..\..\source\OpenCV5.Video.pas',
   OpenCV5.Ml in '..\..\source\OpenCV5.Ml.pas',
   OpenCV5.Tracking in '..\..\source\OpenCV5.Tracking.pas',
@@ -50,6 +51,22 @@ begin
       Exit(True);
   end;
   Result := False;
+end;
+
+function GetConsoleProcessList(lpdwProcessList: PCardinal; dwProcessCount: Cardinal): Cardinal;
+  stdcall; external 'kernel32.dll';
+
+// 이 프로세스만 콘솔을 쓰는 경우(IDE/탐색기 실행)에는 종료 시 창이 바로 닫히므로 대기한다.
+// 터미널·CI에서 실행했거나 -nopause 를 주면 대기하지 않는다.
+function ShouldPauseOnExit: Boolean;
+var
+  PidList: array[0..1] of Cardinal;
+begin
+  if HasCmdSwitch('nopause') then
+    Exit(False);
+  if HasCmdSwitch('pause') then
+    Exit(True);
+  Result := GetConsoleProcessList(@PidList[0], Length(PidList)) = 1;
 end;
 
 function FindCmdLineValue(const Name: string): string;
@@ -663,6 +680,13 @@ begin
     Check('Dnn.getUnconnectedOutLayersNames callable', Length(Net.getUnconnectedOutLayersNames) >= 0);
   finally
   end;
+  if Pos('5.0.', getOpenCVVersion) <> 1 then
+  begin
+    clearLastOpenCVError;
+    Net := TCVNet.readNetFromTensorflow('nonexistent_model_12345.pb', nil);
+    Check('Dnn.readNetFromTensorflow reports unsupported importer',
+      Net.empty and (Pos('ONNX', getLastOpenCVError) > 0));
+  end;
 end;
 
 procedure TestFaceRecognizer;
@@ -713,7 +737,7 @@ begin
   Cam := TcvCamera.Create(nil);
   try
     Check('TcvCamera properties default width', Cam.Width = 640);
-    Check('TcvCamera inactive by default', not Cam.Active);
+    Check('TcvCamera inactive by default', not Cam.Enabled);
   finally
     Cam.Free;
   end;
@@ -747,7 +771,7 @@ begin
     Check('TcvPipeline created with 0 stages', Pipe.Stages.Count = 0);
     Stage := Pipe.Stages.Add;
     Stage.StageType := stColor;
-    Stage.ColorCode := COLOR_BGR2GRAY;
+    (Stage.Operation as TcvColorOperation).ColorCode := COLOR_BGR2GRAY;
     Check('TcvPipeline stages count is 1', Pipe.Stages.Count = 1);
     
     Src := TCVMat.Create_2(100, 100, CV_8UC3, TCVScalar.Create(0, 128, 255));
@@ -1082,7 +1106,7 @@ var
   Stitcher: TCVStitcher;
   TmpPath: string;
 begin
-  TmpPath := 'd:\Work\Delphi\OpenCV\OpenCV 5.0\bin\ocv5_test_mat.yml';
+  TmpPath := ExtractFilePath(ParamStr(0)) + 'ocv5_test_mat.yml';
   MatOut := TCVMat.Create_2(2, 2, CV_32F, TCVScalar.Create(1));
   Fs := TCVFileStorage.Open(PAnsiChar(AnsiString(TmpPath)), FS_WRITE);
   Check('FileStorage opened', Fs.isOpened);
@@ -1101,6 +1125,10 @@ begin
 end;
 
 procedure TestRoadmap10;
+const
+  ScenePoints: array[0..7, 0..2] of Double = (
+    (-1.2, -0.6, 4.0), (0.7, -1.0, 5.5), (1.1, 0.7, 4.7), (-0.8, 0.9, 6.2),
+    (0.2, 0.3, 3.3), (-0.4, -1.1, 6.9), (1.5, -0.2, 7.4), (0.3, 1.2, 5.3));
 var
   A, B, Diff, Mask, Left, Right, Disp: TCVMat;
   MinVal, MaxVal: Double;
@@ -1114,8 +1142,8 @@ var
   Tracker: TCVTrackerMIL;
   Bbox: TCVRect;
   Fs: TCVFileStorage;
-  IVal: Integer;
-  DVal: Double;
+  I, IVal: Integer;
+  X, Y, Z, DVal: Double;
   SVal: AnsiString;
   TmpPath: string;
 begin
@@ -1140,15 +1168,26 @@ begin
   Matcher.compute(Left.Handle, Right.Handle, Disp.Handle);
   Check('StereoSGBM disparity size', (Disp.rows = 64) and (Disp.cols = 64));
 
-  Pts1 := TCVMat.Create_0(8, 2, CV_32F);
-  Pts2 := TCVMat.Create_0(8, 2, CV_32F);
+  Pts1 := TCVMat.Create_0(Length(ScenePoints), 2, CV_32F);
+  Pts2 := TCVMat.Create_0(Length(ScenePoints), 2, CV_32F);
+  // Project non-coplanar points into two cameras with a horizontal baseline.
+  for I := Low(ScenePoints) to High(ScenePoints) do
+  begin
+    X := ScenePoints[I, 0];
+    Y := ScenePoints[I, 1];
+    Z := ScenePoints[I, 2];
+    PSingle(Pts1.ptr(I, 0))^ := 500 * X / Z + 32;
+    PSingle(Pts1.ptr(I, 1))^ := 500 * Y / Z + 32;
+    PSingle(Pts2.ptr(I, 0))^ := 500 * (X - 0.5) / Z + 32;
+    PSingle(Pts2.ptr(I, 1))^ := PSingle(Pts1.ptr(I, 1))^;
+  end;
   F := findFundamentalMat(Pts1.Handle, Pts2.Handle);
-  Check('findFundamentalMat callable', (F.rows = 3) or F.empty);
-  K := TCVMat.Create_0(3, 3, CV_64F);
+  Check('findFundamentalMat 3x3', (F.Handle <> nil) and (F.rows = 3) and (F.cols = 3));
+  K := TCVMat.Create_2(3, 3, CV_64F, TCVScalar.Create(0));
   PDouble(K.ptr(0, 0))^ := 500; PDouble(K.ptr(1, 1))^ := 500;
   PDouble(K.ptr(0, 2))^ := 32; PDouble(K.ptr(1, 2))^ := 32; PDouble(K.ptr(2, 2))^ := 1;
   E := findEssentialMat(Pts1.Handle, Pts2.Handle, K.Handle);
-  Check('findEssentialMat callable', E.rows = 3);
+  Check('findEssentialMat 3x3', (E.Handle <> nil) and (E.rows = 3) and (E.cols = 3));
   R1 := TCVMat.Create_0(3, 3, CV_64F);
   R2 := TCVMat.Create_0(3, 3, CV_64F);
   T := TCVMat.Create_0(3, 1, CV_64F);
@@ -1168,7 +1207,7 @@ begin
 
   LogLine('[NOTE] fastNlMeansDenoisingColored: wrapper catches errors; call from Demo/ app (SEH may not be catchable in this exe)');
 
-  TmpPath := 'd:\Work\Delphi\OpenCV\OpenCV 5.0\bin\ocv5_test_cfg.yml';
+  TmpPath := ExtractFilePath(ParamStr(0)) + 'ocv5_test_cfg.yml';
   Fs := TCVFileStorage.Open(PAnsiChar(AnsiString(TmpPath)), FS_WRITE);
   Fs.writeInt('version', 10);
   Fs.writeDouble('threshold', 0.75);
@@ -1222,7 +1261,15 @@ begin
   DetPath := ResolveBinModel(['models\detection_yolox.onnx', 'models\object_detection_yolox_2022nov.onnx']);
   ClsPath := ResolveBinModel(['models\classification.onnx', 'models\image_classification_mobilenetv2_2022apr.onnx']);
   SegPath := ResolveBinModel(['models\human_segmentation_pphumanseg_2023mar.onnx']);
-  EastPath := ResolveBinModel(['models\frozen_east_text_detection.pb']);
+  if Pos('5.0.', getOpenCVVersion) = 1 then
+    EastPath := ResolveBinModel(['models\frozen_east_text_detection.pb',
+      'models\frozen_east_text_detection.onnx'])
+  else
+  begin
+    EastPath := ResolveBinModel(['models\frozen_east_text_detection.onnx']);
+    if EastPath = '' then
+      LogLine('[NOTE] TextDetectionEAST skipped (OpenCV 5.1 requires an ONNX EAST model)');
+  end;
   PpocrPath := ResolveBinModel(['models\text_detection_ppocr.onnx',
     'models\text_detection_en_ppocrv3_2023may.onnx']);
 
@@ -1364,7 +1411,7 @@ end;
 
 procedure RunAllTests;
 begin
-  LogLine('=== OpenCV 5.0 Delphi Wrapper Tests ===');
+  LogLine('=== OpenCV ' + getOpenCVVersion + ' Delphi Wrapper Tests ===');
   LogLine('');
 
   LogLine('> clipLine'); TestClipLine;
@@ -1413,7 +1460,10 @@ begin
       RunAllTests;
     except
       on E: Exception do
+      begin
+        Inc(GFailed);
         LogLine('FATAL: ' + E.ClassName + ': ' + E.Message);
+      end;
     end;
     try
       GLog.SaveToFile('test_results.txt', TEncoding.UTF8);
@@ -1422,6 +1472,13 @@ begin
     end;
   finally
     GLog.Free;
+  end;
+
+  if ShouldPauseOnExit then
+  begin
+    Writeln;
+    Writeln('Press Enter to close...');
+    Readln;
   end;
 
   if GFailed > 0 then

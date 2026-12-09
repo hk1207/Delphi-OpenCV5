@@ -1,19 +1,35 @@
 param(
     [string]$Root = $PSScriptRoot,
     [string]$Dcc = "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\dcc64.exe",
-    [string]$Cmake = "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+    [string]$Cmake = "cmake",
+    [string]$OpenCVDir = $env:OpenCV_DIR,
+    [string]$BuildDir = "wrapper\build\win64",
+    [string]$OutputDir = "bin"
 )
 
 $ErrorActionPreference = "Stop"
 $Source = Join-Path $Root "source"
-$Bin = Join-Path $Root "bin"
 $Common = Join-Path $Root "samples\common"
-$U = "-U""$Source"""
-$N = "-N""$Common"""
 
-Write-Host "Building C++ wrapper..."
-& $Cmake --build (Join-Path $Root "wrapper\build") --config Release
-Copy-Item (Join-Path $Root "wrapper\build\Release\opencv_delphi_wrapper.dll") (Join-Path $Bin "opencv_delphi_wrapper.dll") -Force
+if (-not [IO.Path]::IsPathRooted($BuildDir)) {
+    $BuildDir = Join-Path $Root $BuildDir
+}
+if (-not [IO.Path]::IsPathRooted($OutputDir)) {
+    $OutputDir = Join-Path $Root $OutputDir
+}
+$Bin = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
+
+$Configure = @("-S", (Join-Path $Root "wrapper"), "-B", $BuildDir, "-A", "x64")
+if ($OpenCVDir) {
+    $Configure += "-DOpenCV_DIR=$((Resolve-Path -LiteralPath $OpenCVDir).Path)"
+}
+& $Cmake @Configure
+if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed ($LASTEXITCODE)." }
+
+& $Cmake --build $BuildDir --config Release --parallel
+if ($LASTEXITCODE -ne 0) { throw "C++ wrapper build failed ($LASTEXITCODE)." }
+
+$Dcu = (New-Item -ItemType Directory -Path (Join-Path $BuildDir "dcu") -Force).FullName
 
 $Projects = @(
     "samples\TestOpenCV5\TestOpenCV5.dpr",
@@ -56,16 +72,21 @@ foreach ($Proj in $Projects) {
     Write-Host "Compiling $Proj..."
     Push-Location $ProjDir
     try {
-        if ($Proj -match "Demo(Record|Optical|WebcamFaceId|Calibrate|Match|Dnn|Webcam|Ml|Track|Homography|Template|Stereo|Contours|Canny|Imencode|Farneback|Classify|Detect|Segment|TextEast|Ppocr|PointCloud|Seamless|TrackNano|Highgui)") {
-            & $Dcc -Q -E"$Bin" $U $N (Split-Path $Path -Leaf)
-        } elseif ($Proj -match "Demo(Vcl|Fmx)Preview5") {
-            & $Dcc -Q -E"$Bin" $U (Split-Path $Path -Leaf)
-        } else {
-            & $Dcc -Q -E"$Bin" $U (Split-Path $Path -Leaf)
-        }
+        & $Dcc -Q "-E$Bin" "-NU$Dcu" "-U$Source;$Common" (Split-Path $Path -Leaf)
+        if ($LASTEXITCODE -ne 0) { throw "Delphi build failed for $Proj ($LASTEXITCODE)." }
     } finally {
         Pop-Location
     }
+}
+
+Copy-Item -LiteralPath (Join-Path $BuildDir "Release\opencv_delphi_wrapper.dll") -Destination $Bin -Force
+$RuntimeDlls = @(Get-Content -LiteralPath (Join-Path $BuildDir "opencv-runtime-Release.txt") | Where-Object { $_ })
+foreach ($Dll in $RuntimeDlls) {
+    Copy-Item -LiteralPath $Dll -Destination $Bin -Force
+}
+foreach ($RuntimeDir in ($RuntimeDlls | Split-Path -Parent | Sort-Object -Unique)) {
+    Get-ChildItem -LiteralPath $RuntimeDir -Filter "opencv_videoio_*_64.dll" -File |
+        Copy-Item -Destination $Bin -Force
 }
 
 Write-Host "Done. Bin: $Bin"

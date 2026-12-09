@@ -42,7 +42,7 @@ __declspec(dllexport) void __stdcall Core_clearLastError() {
 
 __declspec(dllexport) void __stdcall Core_getVersionString(char* buffer, int bufferSize) {
     if (!buffer || bufferSize <= 0) return;
-    const std::string ver = CV_VERSION;
+    const std::string ver = cv::getVersionString();
     strncpy_s(buffer, bufferSize, ver.c_str(), _TRUNCATE);
 }
 

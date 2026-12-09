@@ -7,31 +7,39 @@ uses
   OpenCV5.Core in '..\..\source\OpenCV5.Core.pas',
   OpenCV5.Types in '..\..\source\OpenCV5.Types.pas',
   OpenCV5.Dnn in '..\..\source\OpenCV5.Dnn.pas',
+  OpenCV5.System in '..\..\source\OpenCV5.System.pas',
   OpenCV5.Utils in '..\..\source\OpenCV5.Utils.pas',
   DemoUtils in '..\common\DemoUtils.pas';
 
 procedure RunDemo;
 var
-  ModelPath, ImagePath: string;
+  ModelPath, ImagePath, DefaultModel, OpenCVVersion: string;
   Model: TCVTextDetectionEAST;
   Img, Boxes, Confidences: TCVMat;
   I, N: Integer;
 begin
-  ModelPath := DemoCmdValue('model', 'models\frozen_east_text_detection.pb');
+  OpenCVVersion := getOpenCVVersion;
+  if Pos('5.0.', OpenCVVersion) = 1 then
+    DefaultModel := 'models\frozen_east_text_detection.pb'
+  else
+    DefaultModel := 'models\frozen_east_text_detection.onnx';
+  ModelPath := DemoCmdValue('model', DefaultModel);
   ImagePath := DemoCmdValue('image', 'test.png');
 
-  DemoOutLn('OpenCV 5.0 TextDetectionModel_EAST demo');
-  DemoOutLn('Options: --model=models\frozen_east_text_detection.pb --image=test.png');
+  DemoOutLn('OpenCV ' + OpenCVVersion + ' TextDetectionModel_EAST demo');
+  DemoOutLn('Options: --model=' + DefaultModel + ' --image=test.png');
   DemoOutLn('');
 
+  if (Pos('5.0.', OpenCVVersion) <> 1) and SameText(ExtractFileExt(ModelPath), '.pb') then
+    raise Exception.Create('OpenCV 5.1 requires an ONNX EAST model. Convert the TensorFlow model to ONNX.');
   if not FileExists(ModelPath) then
-    raise Exception.Create('Model not found: ' + ModelPath + ' (run download_models.ps1)');
+    raise Exception.Create('Model not found: ' + ModelPath);
   if not FileExists(ImagePath) then
     raise Exception.Create('Image not found: ' + ImagePath);
 
   Model := TCVTextDetectionEAST.Create(PAnsiChar(PathToUTF8(ModelPath)), nil);
   if Model.Handle = nil then
-    raise Exception.Create('Failed to create TextDetectionEAST');
+    raise Exception.Create('Failed to create TextDetectionEAST: ' + getLastOpenCVError);
 
   Img := imreadPath(ImagePath, IMREAD_COLOR);
   if Img.empty then

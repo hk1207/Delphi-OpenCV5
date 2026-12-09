@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Поиск OpenCV. Пользователь должен будет указать OpenCV_DIR при конфигурировании, 
 # если OpenCV установлен не в стандартных путях.
-find_package(OpenCV REQUIRED)
+find_package(OpenCV 5 REQUIRED CONFIG)
 
 include_directories(${OpenCV_INCLUDE_DIRS})
 
@@ -43,7 +43,16 @@ if(MSVC)
     target_compile_options(opencv_delphi_wrapper PRIVATE /EHa)
 endif()
 
-# Настройка вывода для сборки в корневую папку bin
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../bin)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../bin)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../bin)
+# List the DLLs from the selected SDK so the Delphi build can stage them.
+set(opencv_runtime_files)
+foreach(opencv_lib IN LISTS OpenCV_LIBS)
+    if(TARGET ${opencv_lib})
+        get_target_property(opencv_lib_type ${opencv_lib} TYPE)
+        if(opencv_lib_type STREQUAL "SHARED_LIBRARY")
+            list(APPEND opencv_runtime_files "$<TARGET_FILE:${opencv_lib}>")
+        endif()
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES opencv_runtime_files)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/opencv-runtime-$<CONFIG>.txt"
+    CONTENT "$<JOIN:${opencv_runtime_files},\n>\n")

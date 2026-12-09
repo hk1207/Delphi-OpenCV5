@@ -1,4 +1,5 @@
 #include <opencv2/opencv.hpp>
+#include <opencv2/core/version.hpp>
 #include <opencv2/dnn/dnn.hpp>
 #include <algorithm>
 #include <cctype>
@@ -202,6 +203,7 @@ extern "C" {
     }
 
     __declspec(dllexport) DelphiNet* __stdcall Dnn_readNetFromTensorflow(const char* model, const char* config) {
+#if CV_VERSION_MAJOR == 5 && CV_VERSION_MINOR == 0
         auto* holder = new DelphiNet();
         try {
             holder->net = cv::dnn::readNetFromTensorflow(model ? model : "",
@@ -213,6 +215,12 @@ extern "C" {
             holder->net = cv::dnn::Net();
         }
         return holder;
+#else
+        (void)model;
+        (void)config;
+        Core_setLastError("The TensorFlow importer was removed in OpenCV 5.1. Convert the model to ONNX and use readNetFromONNX.");
+        return nullptr;
+#endif
     }
 
     __declspec(dllexport) DelphiNet* __stdcall Dnn_readNetFromTFLite(const char* model, int engine) {
